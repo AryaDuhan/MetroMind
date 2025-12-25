@@ -26,7 +26,27 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# Development files
 Agents.md
+DEVELOPMENT_CHANGES.md
 
-# temporary merge folder
+# Temporary folders
 temp-advanced-repo/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
