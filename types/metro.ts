@@ -58,6 +58,7 @@ export interface Station {
   connections: string[]; // IDs of connected stations
   phase?: "operational" | "construction" | "planned"; // Phase status of the station
   expectedCompletion?: string; // Expected completion date for stations under construction
+  passengerCount?: number; // Real-time passenger count
 }
 
 export const kochiMetroStations: Station[] = [

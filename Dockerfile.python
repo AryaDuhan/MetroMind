@@ -1,0 +1,33 @@
+FROM python:3.9-slim
+
+WORKDIR /app
+
+# Install system dependencies if needed (e.g. for numpy/pandas compilation)
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements (if you have one, otherwise we install manually for now)
+# COPY requirements.txt .
+# RUN pip install --no-cache-dir -r requirements.txt
+
+# Installing dependencies manually based on project usage
+RUN pip install --no-cache-dir \
+    pandas \
+    numpy \
+    networkx \
+    torch \
+    scikit-learn \
+    tqdm \
+    psycopg2-binary \
+    sqlalchemy \
+    redis
+
+# Copy the models directory
+COPY models ./models
+
+# Set environment variable to ensure output is flushed
+ENV PYTHONUNBUFFERED=1
+
+# Command to run the simulator
+CMD ["python", "models/Dataset-synthesis/script/StreamSimulator.py"]
