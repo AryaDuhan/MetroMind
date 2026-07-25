@@ -1,0 +1,26 @@
+{
+  "delhi": {
+    "totalTrains": 342,
+    "totalStations": 299,
+    "readiness": "N/A (Historical)",
+    "readinessChange": "No live telemetry available",
+    "punctuality": "N/A (Historical)",
+    "punctualityChange": "No live telemetry available",
+    "activeTrains": "N/A",
+    "activeTrainsChange": "No live fleet tracking",
+    "criticalAlerts": "See Maintenance",
+    "criticalAlertsChange": "Logged via KPD history"
+  },
+  "kochi": {
+    "totalTrains": 25,
+    "totalStations": 25,
+    "readiness": "N/A (Historical)",
+    "readinessChange": "No live telemetry available",
+    "punctuality": "N/A (Historical)",
+    "punctualityChange": "No live telemetry available",
+    "activeTrains": "N/A",
+    "activeTrainsChange": "No live fleet tracking",
+    "criticalAlerts": "None",
+    "criticalAlertsChange": "No recent logs"
+  }
+}

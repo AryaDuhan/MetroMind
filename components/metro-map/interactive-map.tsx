@@ -94,11 +94,17 @@ export const kochiMetroStations: Station[] = [
 // 2. STYLING CONSTANTS
 // ===================================
 
-const lineColors: Record<MetroLine, string> = {
+const lineColors: Record<string, string> = {
   Blue: "#3b82f6",
   AquaLine: "#06b6d4",
   Purple: "#a855f7",
-} as const;
+  Yellow: "#eab308",
+  Red: "#ef4444",
+  Violet: "#8b5cf6",
+  Magenta: "#d946ef",
+  Pink: "#ec4899",
+  AirportExpress: "#f97316"
+};
 
 const statusColors = {
   active: "#22c55e",

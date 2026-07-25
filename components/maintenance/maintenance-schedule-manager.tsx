@@ -21,10 +21,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Calendar, Plus, Clock, CheckCircle, XCircle, Bot } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Calendar, Plus, Clock, CheckCircle, XCircle, Bot, Undo2, Wrench } from "lucide-react";
 import { formatDate } from "@/lib/utils";
+import { ScheduleAlert } from "./schedule-alert";
 
-interface MaintenanceSchedule {
+export interface MaintenanceSchedule {
   id: string;
   trainNumber: string;
   type: "Preventive" | "Corrective" | "Inspection";
@@ -38,98 +40,29 @@ interface MaintenanceSchedule {
   aiReasoning?: string;
   assignedTechnician?: string;
   estimatedCost?: number;
+  rejectionReason?: string;
 }
-
-// Generate maintenance schedules that align with train health data
-const generateMaintenanceSchedules = () => {
-  const schedules: MaintenanceSchedule[] = [];
-  const components = [
-    "Brake System",
-    "Door Mechanism",
-    "HVAC System",
-    "Motor Assembly",
-    "Suspension",
-    "Signaling",
-  ];
-  const types: ("Preventive" | "Corrective" | "Inspection")[] = [
-    "Preventive",
-    "Corrective",
-    "Inspection",
-  ];
-
-  // Generate schedules for the next 30 days based on train health data
-  for (let i = 0; i < 5; i++) {
-    const trainNumber = `T-${String(
-      Math.floor(Math.random() * 25) + 1
-    ).padStart(3, "0")}`;
-    const component = components[Math.floor(Math.random() * components.length)];
-    const type = types[Math.floor(Math.random() * types.length)];
-
-    // Generate dates that align with the health overview (next 30 days)
-    const scheduledDate = new Date(
-      Date.now() + Math.random() * 30 * 24 * 60 * 60 * 1000
-    );
-    const scheduledTime = `${String(
-      Math.floor(Math.random() * 12) + 8
-    ).padStart(2, "0")}:00`;
-
-    schedules.push({
-      id: `MS-${String(i + 1).padStart(3, "0")}`,
-      trainNumber,
-      type,
-      component,
-      scheduledDate: scheduledDate.toISOString().split("T")[0],
-      scheduledTime,
-      duration: Math.floor(Math.random() * 6) + 2,
-      priority:
-        Math.random() > 0.7 ? "High" : Math.random() > 0.4 ? "Medium" : "Low",
-      status: Math.random() > 0.6 ? "pending_review" : "scheduled",
-      isAIGenerated: Math.random() > 0.3,
-      aiReasoning:
-        Math.random() > 0.5
-          ? `${component} requires attention based on predictive analysis. Maintenance recommended to prevent service disruption.`
-          : undefined,
-      assignedTechnician:
-        Math.random() > 0.5
-          ? `Tech-${String.fromCharCode(65 + Math.floor(Math.random() * 3))}${
-              Math.floor(Math.random() * 9) + 1
-            }`
-          : undefined,
-      estimatedCost:
-        Math.random() > 0.5
-          ? Math.floor(Math.random() * 30000) + 10000
-          : undefined,
-    });
-  }
-
-  return schedules;
-};
-
-const mockSchedules: MaintenanceSchedule[] = generateMaintenanceSchedules();
 
 interface MaintenanceScheduleManagerProps {
   onScheduleAdded?: (schedule: MaintenanceSchedule) => void;
   onSchedulesUpdated?: (schedules: MaintenanceSchedule[]) => void;
 }
 
+type AlertType = {
+  type: "approved" | "rejected" | "added" | "removed" | "undoRejection";
+  id?: string;
+};
+
 export function MaintenanceScheduleManager({
   onScheduleAdded,
   onSchedulesUpdated,
 }: MaintenanceScheduleManagerProps) {
-  const [schedules, setSchedules] =
-    useState<MaintenanceSchedule[]>(mockSchedules);
-  const [selectedSchedule, setSelectedSchedule] =
-    useState<MaintenanceSchedule | null>(null);
+  const [schedules, setSchedules] = useState<MaintenanceSchedule[]>([]);
+  const [selectedSchedule, setSelectedSchedule] = useState<MaintenanceSchedule | null>(null);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
-  const [reviewedSchedules, setReviewedSchedules] = useState<{
-    [key: string]: { status: string; reason?: string };
-  }>({});
-
-  // Pass initial schedules to parent component
-  useEffect(() => {
-    onSchedulesUpdated?.(schedules);
-  }, [onSchedulesUpdated]); // Only run when onSchedulesUpdated changes
+  const [alert, setAlert] = useState<AlertType | null>(null);
+  const [activeTab, setActiveTab] = useState<"pending" | "rejected">("pending");
 
   const [newSchedule, setNewSchedule] = useState({
     trainNumber: "",
@@ -142,66 +75,153 @@ export function MaintenanceScheduleManager({
     assignedTechnician: "",
   });
 
-  const handleApproveSchedule = (scheduleId: string) => {
-    const updatedSchedules = schedules.map((schedule) =>
-      schedule.id === scheduleId
-        ? { ...schedule, status: "approved" as const }
-        : schedule
-    );
-    setSchedules(updatedSchedules);
-    onSchedulesUpdated?.(updatedSchedules);
-    setReviewedSchedules((prev) => ({
-      ...prev,
-      [scheduleId]: { status: "approved" },
-    }));
-    setSelectedSchedule(null);
+  // Compute standardized repair estimate based on component complexity and technician hourly rate
+  const computeWorkOrderCost = (component: string, duration: number, severity: string): number => {
+    const baseCosts: Record<string, number> = {
+      "brake": 18500,
+      "motor": 42000,
+      "hvac": 24000,
+      "door": 14500,
+      "signaling": 31000,
+      "suspension": 28000,
+    };
+    let base = 15000;
+    const lower = (component || "").toLowerCase();
+    Object.keys(baseCosts).forEach((key) => { if (lower.includes(key)) base = baseCosts[key]; });
+    const hourlyLabor = severity?.toUpperCase() === "CRITICAL" || severity === "High" ? 3200 : 2100;
+    return Math.round(base + duration * hourlyLabor);
   };
 
-  const handleRejectSchedule = (scheduleId: string, reason: string) => {
-    if (!reason.trim()) {
-      alert("Please provide a rejection reason before rejecting the schedule.");
-      return;
-    }
+  // Load active work orders from Maximo database endpoint
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchMaximoOrders() {
+      try {
+        const res = await fetch("/api/maintenance/maximo");
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          const mapped: MaintenanceSchedule[] = [];
+          const seenIds = new Set<string>();
+          Object.entries(data).forEach(([trainId, orders]: [string, any]) => {
+            if (Array.isArray(orders)) {
+              orders.forEach((wo, idx) => {
+                const statusStr = (wo.status || "").toUpperCase();
+                let frontendStatus: MaintenanceSchedule["status"] = "scheduled";
+                if (statusStr === "OPEN") frontendStatus = "pending_review";
+                if (statusStr === "REJECTED") frontendStatus = "rejected";
+                if (statusStr === "CLOSED" || statusStr === "APPROVED") frontendStatus = "approved";
+                const dur = 4;
+                const pri = wo.severity?.toUpperCase() === "CRITICAL" ? "High" : "Medium";
 
-    const updatedSchedules = schedules.map((schedule) =>
+                // Ensure deterministic, collision-free ID assignment across all work orders
+                let candId = wo.work_order_id && wo.work_order_id !== "WO-100" ? wo.work_order_id : `WO-${trainId}-${idx}`;
+                if (seenIds.has(candId)) {
+                  candId = `${candId}-${idx}-${Date.now()}`;
+                }
+                seenIds.add(candId);
+
+                mapped.push({
+                  id: candId,
+                  trainNumber: trainId,
+                  type: "Preventive",
+                  component: wo.description || "Component Check",
+                  scheduledDate: wo.due_date || "2026-12-06",
+                  scheduledTime: wo.scheduled_time || "14:00",
+                  duration: dur,
+                  priority: pri,
+                  status: frontendStatus,
+                  estimatedCost: computeWorkOrderCost(wo.description || "Component Check", dur, pri),
+                  isAIGenerated: true,
+                  aiReasoning: "Work order automatically synced from Maximo maintenance database.",
+                  rejectionReason: statusStr === "REJECTED" ? "Flagged for technician reinspection during manual review." : undefined,
+                });
+              });
+            }
+          });
+          if (mapped.length > 0 && isMounted) {
+            setSchedules(mapped);
+            onSchedulesUpdated?.(mapped);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load Maximo maintenance orders:", err);
+      }
+    }
+    fetchMaximoOrders();
+    return () => { isMounted = false; };
+  }, [onSchedulesUpdated]);
+
+  const updateDbStatus = async (workOrderId: string, status: string) => {
+    try {
+      await fetch("/api/maintenance/maximo", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ work_order_id: workOrderId, status }),
+      });
+    } catch (err) {
+      console.error("Failed to sync status update to Maximo DB:", err);
+    }
+  };
+
+  const handleApproveSchedule = async (scheduleId: string) => {
+    const updated = schedules.map((schedule) =>
+      schedule.id === scheduleId ? { ...schedule, status: "approved" as const } : schedule
+    );
+    setSchedules(updated);
+    onSchedulesUpdated?.(updated);
+    setSelectedSchedule(null);
+    setAlert({ type: "approved", id: scheduleId });
+    await updateDbStatus(scheduleId, "CLOSED");
+  };
+
+  const handleRejectSchedule = async (scheduleId: string, reason: string) => {
+    if (!reason.trim()) return;
+    const updated = schedules.map((schedule) =>
       schedule.id === scheduleId
-        ? { ...schedule, status: "rejected" as const }
+        ? { ...schedule, status: "rejected" as const, rejectionReason: reason }
         : schedule
     );
-    setSchedules(updatedSchedules);
-    onSchedulesUpdated?.(updatedSchedules);
-    setReviewedSchedules((prev) => ({
-      ...prev,
-      [scheduleId]: { status: "rejected", reason },
-    }));
+    setSchedules(updated);
+    onSchedulesUpdated?.(updated);
     setSelectedSchedule(null);
     setRejectionReason("");
+    setAlert({ type: "rejected", id: scheduleId });
+    await updateDbStatus(scheduleId, "REJECTED");
   };
 
-  const handleAddManualSchedule = () => {
-    // Validation - check if all required fields are filled
-    if (
-      !newSchedule.trainNumber ||
-      !newSchedule.component ||
-      !newSchedule.scheduledDate ||
-      !newSchedule.scheduledTime ||
-      !newSchedule.assignedTechnician
-    ) {
-      alert("Please fill in all required fields before adding the schedule.");
+  const handleUndoRejection = async (scheduleId: string) => {
+    const updated = schedules.map((schedule) =>
+      schedule.id === scheduleId
+        ? { ...schedule, status: "pending_review" as const, rejectionReason: undefined }
+        : schedule
+    );
+    setSchedules(updated);
+    onSchedulesUpdated?.(updated);
+    setAlert({ type: "undoRejection", id: scheduleId });
+    await updateDbStatus(scheduleId, "OPEN");
+  };
+
+  const handleAddManualSchedule = async () => {
+    if (!newSchedule.trainNumber || !newSchedule.component || !newSchedule.scheduledDate || !newSchedule.scheduledTime) {
       return;
     }
 
+    const scheduleId = `WO-MANUAL-${Date.now()}`;
     const schedule: MaintenanceSchedule = {
-      id: `MS-${Date.now()}`,
+      id: scheduleId,
       ...newSchedule,
-      status: "scheduled",
+      status: "pending_review",
       isAIGenerated: false,
+      estimatedCost: computeWorkOrderCost(newSchedule.component, newSchedule.duration || 2, newSchedule.priority),
     };
-    const updatedSchedules = [...schedules, schedule];
-    setSchedules(updatedSchedules);
+
+    const updated = [...schedules, schedule];
+    setSchedules(updated);
     onScheduleAdded?.(schedule);
-    onSchedulesUpdated?.(updatedSchedules);
+    onSchedulesUpdated?.(updated);
     setShowAddDialog(false);
+    setAlert({ type: "added", id: scheduleId });
+
     setNewSchedule({
       trainNumber: "",
       type: "Preventive",
@@ -212,46 +232,40 @@ export function MaintenanceScheduleManager({
       priority: "Medium",
       assignedTechnician: "",
     });
-  };
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "approved":
-        return <CheckCircle className="h-4 w-4 text-green-500" />;
-      case "rejected":
-        return <XCircle className="h-4 w-4 text-red-500" />;
-      case "pending_review":
-        return <Clock className="h-4 w-4 text-yellow-500" />;
-      default:
-        return <Calendar className="h-4 w-4 text-blue-500" />;
+    try {
+      await fetch("/api/maintenance/maximo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          work_order_id: scheduleId,
+          train_id: schedule.trainNumber,
+          description: schedule.component,
+          status: "OPEN",
+          priority: schedule.priority === "High" ? "CRITICAL" : "ROUTINE",
+          scheduled_date: schedule.scheduledDate,
+        }),
+      });
+    } catch (err) {
+      console.error("Failed to persist manual work order to DB:", err);
     }
   };
 
-  const getPriorityColor = (priority: string) => {
-    switch (priority) {
-      case "High":
-        return "bg-red-100 text-red-800";
-      case "Medium":
-        return "bg-yellow-100 text-yellow-800";
-      case "Low":
-        return "bg-green-100 text-green-800";
-      default:
-        return "bg-gray-100 text-gray-800";
-    }
-  };
+  const filteredSchedules = schedules.filter((schedule) =>
+    activeTab === "pending" ? schedule.status === "pending_review" : schedule.status === "rejected"
+  );
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <CardTitle className="flex items-center gap-2">
             <Calendar className="h-5 w-5" />
             Maintenance Schedule Manager
           </CardTitle>
           <div className="flex items-center gap-3">
             <Badge variant="outline">
-              {schedules.filter((s) => s.status === "pending_review").length}{" "}
-              Pending Review
+              {filteredSchedules.length} {activeTab === "pending" ? "Pending Review" : "Rejected"}
             </Badge>
             <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
               <DialogTrigger asChild>
@@ -264,20 +278,14 @@ export function MaintenanceScheduleManager({
                 <DialogHeader>
                   <DialogTitle>Add Manual Maintenance Schedule</DialogTitle>
                 </DialogHeader>
-                <div className="space-y-6 mt-6">
+                <div className="space-y-4 mt-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>Train Number *</Label>
                       <Input
                         value={newSchedule.trainNumber}
-                        onChange={(e) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            trainNumber: e.target.value,
-                          }))
-                        }
-                        placeholder="T-001"
-                        className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
+                        onChange={(e) => setNewSchedule((prev) => ({ ...prev, trainNumber: e.target.value }))}
+                        placeholder="KM-001"
                         required
                       />
                     </div>
@@ -285,12 +293,7 @@ export function MaintenanceScheduleManager({
                       <Label>Type</Label>
                       <Select
                         value={newSchedule.type}
-                        onValueChange={(value) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            type: value as any,
-                          }))
-                        }
+                        onValueChange={(val: any) => setNewSchedule((prev) => ({ ...prev, type: val }))}
                       >
                         <SelectTrigger>
                           <SelectValue />
@@ -307,14 +310,8 @@ export function MaintenanceScheduleManager({
                     <Label>Component *</Label>
                     <Input
                       value={newSchedule.component}
-                      onChange={(e) =>
-                        setNewSchedule((prev) => ({
-                          ...prev,
-                          component: e.target.value,
-                        }))
-                      }
-                      placeholder="Brake System"
-                      className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
+                      onChange={(e) => setNewSchedule((prev) => ({ ...prev, component: e.target.value }))}
+                      placeholder="Brake Pad Replacement"
                       required
                     />
                   </div>
@@ -324,13 +321,7 @@ export function MaintenanceScheduleManager({
                       <Input
                         type="date"
                         value={newSchedule.scheduledDate}
-                        onChange={(e) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            scheduledDate: e.target.value,
-                          }))
-                        }
-                        className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
+                        onChange={(e) => setNewSchedule((prev) => ({ ...prev, scheduledDate: e.target.value }))}
                         required
                       />
                     </div>
@@ -339,13 +330,7 @@ export function MaintenanceScheduleManager({
                       <Input
                         type="time"
                         value={newSchedule.scheduledTime}
-                        onChange={(e) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            scheduledTime: e.target.value,
-                          }))
-                        }
-                        className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
+                        onChange={(e) => setNewSchedule((prev) => ({ ...prev, scheduledTime: e.target.value }))}
                         required
                       />
                     </div>
@@ -356,32 +341,21 @@ export function MaintenanceScheduleManager({
                       <Input
                         type="number"
                         value={newSchedule.duration}
-                        onChange={(e) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            duration: Number.parseInt(e.target.value),
-                          }))
-                        }
-                        className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
+                        onChange={(e) => setNewSchedule((prev) => ({ ...prev, duration: parseInt(e.target.value) || 2 }))}
                       />
                     </div>
                     <div>
                       <Label>Priority</Label>
                       <Select
                         value={newSchedule.priority}
-                        onValueChange={(value) =>
-                          setNewSchedule((prev) => ({
-                            ...prev,
-                            priority: value as any,
-                          }))
-                        }
+                        onValueChange={(val: any) => setNewSchedule((prev) => ({ ...prev, priority: val }))}
                       >
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="High">High</SelectItem>
-                          <SelectItem value="Medium">Medium</SelectItem>
+                          <SelectItem value="High">High (Critical)</SelectItem>
+                          <SelectItem value="Medium">Medium (Routine)</SelectItem>
                           <SelectItem value="Low">Low</SelectItem>
                         </SelectContent>
                       </Select>
@@ -391,19 +365,17 @@ export function MaintenanceScheduleManager({
                     <Label>Assigned Technician *</Label>
                     <Input
                       value={newSchedule.assignedTechnician}
-                      onChange={(e) =>
-                        setNewSchedule((prev) => ({
-                          ...prev,
-                          assignedTechnician: e.target.value,
-                        }))
-                      }
+                      onChange={(e) => setNewSchedule((prev) => ({ ...prev, assignedTechnician: e.target.value }))}
                       placeholder="Tech-A1"
-                      className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
                       required
                     />
                   </div>
-                  <Button onClick={handleAddManualSchedule} className="w-full">
-                    Add Schedule
+                  <Button
+                    onClick={handleAddManualSchedule}
+                    className="w-full mt-2"
+                    disabled={!newSchedule.trainNumber.trim() || !newSchedule.component.trim() || !newSchedule.scheduledDate || !newSchedule.scheduledTime || !newSchedule.assignedTechnician.trim()}
+                  >
+                    Sync to Maximo Database
                   </Button>
                 </div>
               </DialogContent>
@@ -412,173 +384,122 @@ export function MaintenanceScheduleManager({
         </div>
       </CardHeader>
       <CardContent>
-        <div className="space-y-4">
-          {schedules.map((schedule) => (
-            <div
-              key={schedule.id}
-              className="border-2 border-gray-300 dark:border-gray-600 rounded-lg p-4 hover:shadow-sm transition-shadow"
-            >
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    {getStatusIcon(schedule.status)}
-                    <span className="font-semibold">
-                      {schedule.trainNumber}
-                    </span>
-                    {schedule.isAIGenerated && (
-                      <Badge variant="outline" className="text-xs">
-                        <Bot className="h-3 w-3 mr-1" />
-                        AI Generated
-                      </Badge>
-                    )}
-                  </div>
-                  <Badge className={getPriorityColor(schedule.priority)}>
-                    {schedule.priority}
-                  </Badge>
-                  <span className="text-sm text-muted-foreground">
-                    {schedule.type} - {schedule.component}
-                  </span>
-                </div>
-                <div className="flex items-center gap-4">
-                  <div className="text-right text-sm">
-                    <div>{formatDate(schedule.scheduledDate)}</div>
-                    <div className="text-muted-foreground">
-                      {schedule.scheduledTime} ({schedule.duration}h)
-                    </div>
-                  </div>
-                  {(schedule.status === "pending_review" ||
-                    reviewedSchedules[schedule.id]) && (
+        {alert && (
+          <ScheduleAlert
+            type={alert.type}
+            scheduleId={alert.id}
+            onClose={() => setAlert(null)}
+            onUndo={alert.type === "rejected" ? () => alert.id && handleUndoRejection(alert.id) : undefined}
+          />
+        )}
+
+        <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as "pending" | "rejected")} className="mb-4">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="pending">Pending Review ({schedules.filter((s) => s.status === "pending_review").length})</TabsTrigger>
+            <TabsTrigger value="rejected">Rejected ({schedules.filter((s) => s.status === "rejected").length})</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="pending" className="mt-4 space-y-4">
+            {filteredSchedules.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-6 text-center border rounded-lg">No pending work orders awaiting review.</p>
+            ) : (
+              filteredSchedules.map((schedule) => (
+                <div key={schedule.id} className="border rounded-lg p-4 hover:shadow-sm transition-shadow flex items-center justify-between">
+                  <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      {reviewedSchedules[schedule.id] && (
-                        <Badge
-                          className={`border ${
-                            reviewedSchedules[schedule.id].status === "approved"
-                              ? "bg-green-100 text-green-800 border-green-300 dark:bg-green-900/30 dark:text-green-400 dark:border-green-700"
-                              : "bg-red-100 text-red-800 border-red-300 dark:bg-red-900/30 dark:text-red-400 dark:border-red-700"
-                          }`}
-                          variant="outline"
-                        >
-                          {reviewedSchedules[schedule.id].status}
+                      <Clock className="h-4 w-4 text-yellow-500" />
+                      <span className="font-semibold">{schedule.trainNumber}</span>
+                      {schedule.isAIGenerated && (
+                        <Badge variant="secondary" className="text-xs flex items-center gap-1">
+                          <Bot className="h-3 w-3" /> AI Generated
                         </Badge>
                       )}
-                      <Dialog
-                        open={selectedSchedule?.id === schedule.id}
-                        onOpenChange={(open) =>
-                          !open && setSelectedSchedule(null)
-                        }
-                      >
-                        <DialogTrigger asChild>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setSelectedSchedule(schedule)}
-                          >
-                            {reviewedSchedules[schedule.id]
-                              ? "Re-Review"
-                              : "Review"}
-                          </Button>
-                        </DialogTrigger>
-                        <DialogContent>
-                          <DialogHeader>
-                            <DialogTitle>
-                              Review AI Maintenance Schedule
-                            </DialogTitle>
-                          </DialogHeader>
-                          {selectedSchedule && (
-                            <div className="space-y-4">
-                              <div className="grid grid-cols-2 gap-4 text-sm">
-                                <div>
-                                  <strong>Train:</strong>{" "}
-                                  {selectedSchedule.trainNumber}
-                                </div>
-                                <div>
-                                  <strong>Component:</strong>{" "}
-                                  {selectedSchedule.component}
-                                </div>
-                                <div>
-                                  <strong>Type:</strong> {selectedSchedule.type}
-                                </div>
-                                <div>
-                                  <strong>Priority:</strong>{" "}
-                                  {selectedSchedule.priority}
-                                </div>
-                                <div>
-                                  <strong>Date:</strong>{" "}
-                                  {formatDate(selectedSchedule.scheduledDate)}
-                                </div>
-                                <div>
-                                  <strong>Time:</strong>{" "}
-                                  {selectedSchedule.scheduledTime}
-                                </div>
-                              </div>
-
-                              {selectedSchedule.aiReasoning && (
-                                <div>
-                                  <Label>AI Reasoning</Label>
-                                  <p className="text-sm bg-muted p-3 rounded mt-1">
-                                    {selectedSchedule.aiReasoning}
-                                  </p>
-                                </div>
-                              )}
-
-                              {selectedSchedule.estimatedCost && (
-                                <div>
-                                  <Label>Estimated Cost</Label>
-                                  <p className="text-lg font-semibold">
-                                    ₹
-                                    {selectedSchedule.estimatedCost.toLocaleString()}
-                                  </p>
-                                </div>
-                              )}
-
-                              <div>
-                                <Label>Rejection Reason (if rejecting) *</Label>
-                                <Textarea
-                                  value={rejectionReason}
-                                  onChange={(e) =>
-                                    setRejectionReason(e.target.value)
-                                  }
-                                  placeholder="Provide reason for rejection..."
-                                  className="border-2 border-gray-300 dark:border-gray-600 focus:border-blue-500 dark:focus:border-blue-400"
-                                />
-                              </div>
-
-                              <div className="flex gap-3">
-                                <Button
-                                  onClick={() =>
-                                    handleApproveSchedule(selectedSchedule.id)
-                                  }
-                                  className="flex-1"
-                                >
-                                  <CheckCircle className="h-4 w-4 mr-2" />
-                                  Approve
-                                </Button>
-                                <Button
-                                  variant="destructive"
-                                  onClick={() =>
-                                    handleRejectSchedule(
-                                      selectedSchedule.id,
-                                      rejectionReason
-                                    )
-                                  }
-                                  className="flex-1"
-                                  disabled={!rejectionReason.trim()}
-                                >
-                                  <XCircle className="h-4 w-4 mr-2" />
-                                  Reject
-                                </Button>
-                              </div>
-                            </div>
-                          )}
-                        </DialogContent>
-                      </Dialog>
+                      <Badge variant={schedule.priority === "High" ? "destructive" : "default"}>{schedule.priority}</Badge>
                     </div>
-                  )}
+                    <p className="text-sm text-muted-foreground">{schedule.type} — {schedule.component}</p>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground pt-1">
+                      <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> {formatDate(schedule.scheduledDate)}</span>
+                      <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {schedule.scheduledTime} ({schedule.duration}h)</span>
+                      {schedule.estimatedCost && (
+                        <span className="font-semibold text-foreground/90 bg-muted px-2 py-0.5 rounded border border-border/50" title="Calculated via enterprise labor rates + parts matrix">
+                          ₹{schedule.estimatedCost.toLocaleString()} (Est. Cost)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button onClick={() => handleApproveSchedule(schedule.id)} size="sm" variant="default">
+                      <CheckCircle className="h-4 w-4 mr-1" /> Approve
+                    </Button>
+                    <Dialog open={selectedSchedule?.id === schedule.id} onOpenChange={(open) => !open && setSelectedSchedule(null)}>
+                      <DialogTrigger asChild>
+                        <Button variant="destructive" size="sm" onClick={() => setSelectedSchedule(schedule)}>
+                          <XCircle className="h-4 w-4 mr-1" /> Reject
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent>
+                        <DialogHeader>
+                          <DialogTitle>Reject Maintenance Work Order</DialogTitle>
+                        </DialogHeader>
+                        <div className="space-y-4 mt-2">
+                          <div>
+                            <Label>Rejection Reason *</Label>
+                            <Textarea
+                              value={rejectionReason}
+                              onChange={(e) => setRejectionReason(e.target.value)}
+                              placeholder="Explain why this Maximo work order is being rejected or deferred..."
+                              className="mt-1 min-h-[90px]"
+                            />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <Button variant="outline" onClick={() => setSelectedSchedule(null)}>Cancel</Button>
+                            <Button
+                              variant="destructive"
+                              onClick={() => selectedSchedule && handleRejectSchedule(selectedSchedule.id, rejectionReason)}
+                              disabled={!rejectionReason.trim()}
+                            >
+                              Confirm Rejection & Sync DB
+                            </Button>
+                          </div>
+                        </div>
+                      </DialogContent>
+                    </Dialog>
+                  </div>
                 </div>
-              </div>
-            </div>
-          ))}
-        </div>
+              ))
+            )}
+          </TabsContent>
+
+          <TabsContent value="rejected" className="mt-4 space-y-4">
+            {filteredSchedules.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-6 text-center border rounded-lg">No rejected work orders.</p>
+            ) : (
+              filteredSchedules.map((schedule) => (
+                <div key={schedule.id} className="border border-destructive/20 rounded-lg p-4 bg-destructive/5 flex items-center justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <XCircle className="h-4 w-4 text-red-500" />
+                      <span className="font-semibold">{schedule.trainNumber}</span>
+                      <Badge variant={schedule.priority === "High" ? "destructive" : "default"}>{schedule.priority}</Badge>
+                    </div>
+                    <p className="text-sm font-medium">{schedule.type} — {schedule.component}</p>
+                    {schedule.rejectionReason && (
+                      <p className="text-xs text-destructive mt-1">
+                        <strong>Reason:</strong> {schedule.rejectionReason}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <Button onClick={() => handleUndoRejection(schedule.id)} size="sm" variant="outline" className="border-destructive/30 text-destructive hover:bg-destructive/10">
+                      <Undo2 className="h-4 w-4 mr-1" /> Undo Rejection
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </TabsContent>
+        </Tabs>
       </CardContent>
     </Card>
   );

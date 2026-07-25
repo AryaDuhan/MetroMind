@@ -30,11 +30,17 @@ interface InteractiveMapProps {
 
 import { metroLines } from "@/types/metro";
 
-const lineColors = {
+const lineColors: Record<string, string> = {
   Blue: "hsl(var(--metro-blue))",
   AquaLine: "hsl(var(--info))",
   Purple: "hsl(var(--metro-purple))",
-} as const;
+  Yellow: "#eab308",
+  Red: "#ef4444",
+  Violet: "#8b5cf6",
+  Magenta: "#d946ef",
+  Pink: "#ec4899",
+  AirportExpress: "#f97316"
+};
 
 const statusColors = {
   active: "#22c55e",

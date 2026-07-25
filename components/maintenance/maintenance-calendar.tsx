@@ -11,8 +11,26 @@ import { Badge } from "@/components/ui/badge";
 import { useState, useEffect } from "react";
 import { formatDate } from "@/lib/utils";
 
+// Convert Date objects or bare ISO date strings to YYYY-MM-DD without UTC timezone shift artifacts
+const toYYYYMMDD = (val: Date | string | undefined): string => {
+  if (!val) return "";
+  if (typeof val === "string") {
+    if (/^\d{4}-\d{2}-\d{2}/.test(val)) {
+      return val.substring(0, 10);
+    }
+  }
+  const d = typeof val === "string" ? new Date(val) : val;
+  if (isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+
 interface MaintenanceTask {
+  id?: string;
   date: Date;
+  dateStr: string;
   trainNumber: string;
   component: string;
   type: "Scheduled" | "Preventive" | "Emergency" | "Corrective" | "Inspection";
@@ -40,41 +58,6 @@ interface MaintenanceCalendarProps {
   manualSchedules?: MaintenanceSchedule[];
 }
 
-const maintenanceTasks: MaintenanceTask[] = [
-  {
-    date: new Date(2024, 11, 25),
-    trainNumber: "T-001",
-    component: "Brake System",
-    type: "Scheduled",
-    duration: "4 hours",
-    technician: "John Smith",
-  },
-  {
-    date: new Date(2024, 11, 26),
-    trainNumber: "T-003",
-    component: "Door Mechanism",
-    type: "Emergency",
-    duration: "6 hours",
-    technician: "Sarah Johnson",
-  },
-  {
-    date: new Date(2024, 11, 28),
-    trainNumber: "T-002",
-    component: "Motor Assembly",
-    type: "Preventive",
-    duration: "8 hours",
-    technician: "Mike Davis",
-  },
-  {
-    date: new Date(2024, 11, 30),
-    trainNumber: "T-004",
-    component: "HVAC System",
-    type: "Scheduled",
-    duration: "3 hours",
-    technician: "Lisa Wilson",
-  },
-];
-
 export function MaintenanceCalendar({
   manualSchedules = [],
 }: MaintenanceCalendarProps) {
@@ -82,10 +65,46 @@ export function MaintenanceCalendar({
     new Date()
   );
   const [isVisible, setIsVisible] = useState(false);
+  const [dbTasks, setDbTasks] = useState<MaintenanceTask[]>([]);
 
   useEffect(() => {
     const timer = setTimeout(() => setIsVisible(true), 400);
-    return () => clearTimeout(timer);
+    let isMounted = true;
+    async function fetchMaximoCalendar() {
+      try {
+        const res = await fetch("/api/maintenance/maximo");
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          const loaded: MaintenanceTask[] = [];
+          Object.entries(data).forEach(([trainId, orders]: [string, any]) => {
+            if (Array.isArray(orders)) {
+              orders.forEach((wo, idx) => {
+                const dateVal = wo.due_date || new Date(Date.now() + 86400000).toISOString().substring(0, 10);
+                loaded.push({
+                  id: wo.work_order_id || `WO-${trainId}-${idx}`,
+                  date: new Date(dateVal),
+                  dateStr: toYYYYMMDD(dateVal),
+                  trainNumber: trainId,
+                  component: wo.description || "System Check",
+                  type: wo.severity?.toUpperCase() === "CRITICAL" ? "Emergency" : "Scheduled",
+                  duration: "4 hours",
+                  technician: "Assigned via Maximo",
+                  priority: wo.severity?.toUpperCase() === "CRITICAL" ? "High" : "Medium",
+                });
+              });
+            }
+          });
+          setDbTasks(loaded);
+        }
+      } catch (err) {
+        console.error("Failed to load Maximo DB maintenance calendar:", err);
+      }
+    }
+    fetchMaximoCalendar();
+    return () => {
+      clearTimeout(timer);
+      isMounted = false;
+    };
   }, []);
 
   // Convert manual schedules to tasks (including approved ones)
@@ -95,29 +114,48 @@ export function MaintenanceCalendar({
         schedule.status === "scheduled" || schedule.status === "approved"
     )
     .map((schedule) => ({
+      id: schedule.id,
       date: new Date(schedule.scheduledDate),
+      dateStr: toYYYYMMDD(schedule.scheduledDate),
       trainNumber: schedule.trainNumber,
       component: schedule.component,
       type: schedule.type as "Preventive" | "Corrective" | "Inspection",
       duration: `${schedule.duration} hours`,
       technician: schedule.assignedTechnician || "Unassigned",
       priority: schedule.priority,
-      isManual: true,
+      isManual: !schedule.isAIGenerated,
     }));
 
-  // Combine all tasks
-  const allTasks = [...maintenanceTasks, ...manualTasks];
+  // Combine tasks with strict deduplication to prevent double rendering of approved DB work orders
+  const allTasks: MaintenanceTask[] = [];
+  const seenIds = new Set<string>();
+  const seenSignatures = new Set<string>();
+
+  manualTasks.forEach((task) => {
+    if (task.id) seenIds.add(task.id);
+    const sig = `${task.trainNumber}#${task.component.toLowerCase().trim()}#${task.dateStr}`;
+    seenSignatures.add(sig);
+    allTasks.push(task);
+  });
+
+  dbTasks.forEach((task) => {
+    const sig = `${task.trainNumber}#${task.component.toLowerCase().trim()}#${task.dateStr}`;
+    if ((task.id && seenIds.has(task.id)) || seenSignatures.has(sig)) {
+      return; // Deduplicate: prefer updated schedule state passed down from parent
+    }
+    if (task.id) seenIds.add(task.id);
+    seenSignatures.add(sig);
+    allTasks.push(task);
+  });
 
   const getTasksForDate = (date: Date) => {
-    return allTasks.filter(
-      (task) => task.date.toDateString() === date.toDateString()
-    );
+    const targetStr = toYYYYMMDD(date);
+    return allTasks.filter((task) => task.dateStr === targetStr);
   };
 
   const hasTasksOnDate = (date: Date) => {
-    return allTasks.some(
-      (task) => task.date.toDateString() === date.toDateString()
-    );
+    const targetStr = toYYYYMMDD(date);
+    return allTasks.some((task) => task.dateStr === targetStr);
   };
 
   const getTaskTypeBadge = (

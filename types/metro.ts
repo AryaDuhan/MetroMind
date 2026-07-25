@@ -3,7 +3,7 @@ export interface Position {
   y: number;
 }
 
-export type MetroLine = "Blue" | "AquaLine" | "Purple";
+export type MetroLine = "Blue" | "AquaLine" | "Purple" | "Yellow" | "Red" | "Violet" | "Magenta" | "Pink" | "AirportExpress";
 
 // Line details including current status
 export interface MetroLineDetails {
@@ -59,6 +59,7 @@ export interface Station {
   phase?: "operational" | "construction" | "planned"; // Phase status of the station
   expectedCompletion?: string; // Expected completion date for stations under construction
   passengerCount?: number; // Real-time passenger count
+  agency?: "dmrc" | "kmrl"; // Unambiguous transit agency identifier
 }
 
 export const kochiMetroStations: Station[] = [
@@ -339,3 +340,78 @@ export const kochiMetroStations: Station[] = [
     expectedCompletion: "2027-Q3"
   }
 ];
+
+export const delhiMetroStations: Station[] = [
+  {
+    id: "rajiv-chowk",
+    name: "Rajiv Chowk",
+    position: { x: 400, y: 400 },
+    line: "Yellow",
+    status: "active",
+    crowdLevel: "high",
+    connections: ["kashmere-gate", "new-delhi", "hauz-khas"]
+  },
+  {
+    id: "kashmere-gate",
+    name: "Kashmere Gate",
+    position: { x: 400, y: 250 },
+    line: "Yellow",
+    status: "active",
+    crowdLevel: "high",
+    connections: ["rajiv-chowk", "samaypur-badli"]
+  },
+  {
+    id: "hauz-khas",
+    name: "Hauz Khas",
+    position: { x: 400, y: 650 },
+    line: "Yellow",
+    status: "active",
+    crowdLevel: "high",
+    connections: ["rajiv-chowk", "huda-city-centre"]
+  },
+  {
+    id: "new-delhi",
+    name: "New Delhi",
+    position: { x: 400, y: 320 },
+    line: "AirportExpress",
+    status: "active",
+    crowdLevel: "medium",
+    connections: ["rajiv-chowk"]
+  },
+  {
+    id: "noida-sec-62",
+    name: "Noida Sector 62",
+    position: { x: 620, y: 500 },
+    line: "Blue",
+    status: "active",
+    crowdLevel: "medium",
+    connections: ["botanical-garden"]
+  },
+  {
+    id: "botanical-garden",
+    name: "Botanical Garden",
+    position: { x: 550, y: 580 },
+    line: "Magenta",
+    status: "active",
+    crowdLevel: "high",
+    connections: ["noida-sec-62", "hauz-khas"]
+  },
+  {
+    id: "cyber-city",
+    name: "Cyber City Gurgaon",
+    position: { x: 250, y: 750 },
+    line: "Yellow",
+    status: "active",
+    crowdLevel: "high",
+    connections: ["huda-city-centre"]
+  },
+  {
+    id: "dwarka-sec-21",
+    name: "Dwarka Sector 21",
+    position: { x: 200, y: 550 },
+    line: "Blue",
+    status: "active",
+    crowdLevel: "low",
+    connections: ["new-delhi"]
+  }
+];

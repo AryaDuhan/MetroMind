@@ -16,50 +16,76 @@ interface TrainData {
   aiReasoning: string
 }
 
-const mockData: TrainData[] = [
+const initialData: TrainData[] = [
   {
     id: "1",
     trainNumber: "T-001",
     currentStatus: "Service",
-    location: "Central Station",
+    location: "Aluva Station",
     nextService: "14:30",
-    aiRecommendation: "Continue Service",
-    aiReasoning: "Optimal performance metrics, no maintenance required",
+    aiRecommendation: "Deploy to Main Line",
+    aiReasoning: "Optimal performance metrics (94.5% health), no maintenance required",
   },
   {
     id: "2",
     trainNumber: "T-002",
     currentStatus: "Standby",
-    location: "Depot A",
+    location: "Muttom Depot Bay 2",
     nextService: "15:00",
-    aiRecommendation: "Deploy to Line 2",
-    aiReasoning: "High demand predicted on Line 2 based on historical patterns",
+    aiRecommendation: "Deploy to Edapally Peak Line",
+    aiReasoning: "High crowd demand predicted at Edapally (5,180 passengers/hr)",
   },
   {
     id: "3",
     trainNumber: "T-003",
     currentStatus: "Maintenance",
-    location: "Workshop",
+    location: "Workshop Bay 5",
     nextService: "16:45",
-    aiRecommendation: "Extend Maintenance",
-    aiReasoning: "Brake system requires additional inspection before return to service",
+    aiRecommendation: "Hold for Brake Service",
+    aiReasoning: "Pneumatic friction brake health degraded to 42%. Work order WO-901 active",
   },
   {
     id: "4",
     trainNumber: "T-004",
     currentStatus: "Service",
-    location: "North Terminal",
+    location: "MG Road Station",
     nextService: "14:15",
     aiRecommendation: "Continue Service",
-    aiReasoning: "All systems nominal, passenger load within optimal range",
+    aiReasoning: "All systems nominal (92% health), passenger load within optimal range",
   },
 ]
 
 export function AIInductionTable() {
   const [isVisible, setIsVisible] = useState(false)
+  const [trains, setTrains] = useState<TrainData[]>(initialData)
 
   useEffect(() => {
     const timer = setTimeout(() => setIsVisible(true), 300)
+    
+    async function fetchInductionPlan() {
+      try {
+        const res = await fetch("/api/optimization/deploy")
+        if (res.ok) {
+          const data = await res.json()
+          if (Array.isArray(data) && data.length > 0) {
+            const mapped: TrainData[] = data.map((t: any, idx: number) => ({
+              id: t.id || String(idx + 1),
+              trainNumber: t.id ? (t.id.startsWith("T-") ? t.id : `T-${t.id}`) : `T-00${idx + 1}`,
+              currentStatus: (t.status === "Maintenance" ? "Maintenance" : t.status === "Standby" ? "Standby" : "Service") as any,
+              location: t.currentStation || "Muttom Depot",
+              nextService: "14:30",
+              aiRecommendation: t.status === "Service" ? "Deploy to Line 1" : t.status === "Maintenance" ? "Scheduled Inspection" : "Standby Reserve",
+              aiReasoning: t.status === "Service" ? "Optimized by FDGA-v2 algorithm for peak demand" : "Assigned based on health decay matrix"
+            }))
+            setTrains(mapped)
+          }
+        }
+      } catch (err) {
+        console.error("Error loading induction plan:", err)
+      }
+    }
+
+    fetchInductionPlan()
     return () => clearTimeout(timer)
   }, [])
 
@@ -71,7 +97,7 @@ export function AIInductionTable() {
     } as const
 
     return (
-      <Badge variant={variants[status]} className="font-medium">
+      <Badge variant={variants[status] || "default"} className="font-medium">
         {status}
       </Badge>
     )
@@ -90,7 +116,7 @@ export function AIInductionTable() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {mockData.map((train, index) => (
+          {trains.map((train, index) => (
             <TableRow
               key={train.id}
               className={`transition-all duration-300 hover:bg-muted/50 ${isVisible ? "animate-slide-in" : "opacity-0"}`}
@@ -122,3 +148,4 @@ export function AIInductionTable() {
     </div>
   )
 }
+

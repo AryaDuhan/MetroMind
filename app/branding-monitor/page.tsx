@@ -49,33 +49,6 @@ interface Campaign {
   alerts: string[];
 }
 
-const mockContracts: AdvertiserContract[] = [
-  {
-    id: "A-001",
-    name: "Acme Corp",
-    contractedHours: 720,
-    exposedHours: 680,
-    revenueTarget: 50000,
-    revenueEarned: 46500,
-  },
-  {
-    id: "A-002",
-    name: "Transit Foods",
-    contractedHours: 360,
-    exposedHours: 380,
-    revenueTarget: 28000,
-    revenueEarned: 29000,
-  },
-  {
-    id: "A-003",
-    name: "MetroBank",
-    contractedHours: 240,
-    exposedHours: 200,
-    revenueTarget: 20000,
-    revenueEarned: 17000,
-  },
-];
-
 const complianceTrend = [
   { month: "May", compliance: 92 },
   { month: "Jun", compliance: 88 },
@@ -91,52 +64,36 @@ const revenueRisk = [
   { name: "Breached", value: 10, color: "#ef4444" },
 ];
 
-const mockCampaigns: Campaign[] = [
-  {
-    id: "C-101",
-    name: "Acme Winter Push",
-    advertiserId: "A-001",
-    status: "ongoing",
-    achievedPercent: 92,
-    inCharge: "Ravi Kumar",
-    adType: "Full Wrap",
-    trains: ["T-001", "T-007"],
-    predictionTargetDate: "2025-10-15",
-    alerts: [],
-  },
-  {
-    id: "C-102",
-    name: "Transit Foods Q4",
-    advertiserId: "A-002",
-    status: "upcoming",
-    achievedPercent: 0,
-    inCharge: "Priya Nair",
-    adType: "Interior Panels",
-    trains: ["T-015"],
-    predictionTargetDate: "2025-11-01",
-    alerts: ["Low inventory"],
-  },
-  {
-    id: "C-103",
-    name: "MetroBank Savings",
-    advertiserId: "A-003",
-    status: "ongoing",
-    achievedPercent: 68,
-    inCharge: "Ajay S",
-    adType: "Exterior Panels",
-    trains: ["T-003", "T-009"],
-    predictionTargetDate: "2025-10-10",
-    alerts: ["Exposure deficit"],
-  },
-];
-
 export default function BrandingMonitorPage() {
-  const [contracts] = useState<AdvertiserContract[]>(mockContracts);
+  const [contracts, setContracts] = useState<AdvertiserContract[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
   const [now, setNow] = useState(() => Date.now());
-  const [selectedContract, setSelectedContract] =
-    useState<AdvertiserContract | null>(null);
-  const [campaigns] = useState<Campaign[]>(mockCampaigns);
+  const [selectedContract, setSelectedContract] = useState<AdvertiserContract | null>(null);
   const [activeCampaign, setActiveCampaign] = useState<Campaign | null>(null);
+
+  // Fetch live contracts and campaigns from PostgreSQL via API routes
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchData() {
+      try {
+        const [resContracts, resCampaigns] = await Promise.all([
+          fetch("/api/branding/contracts").then(r => r.ok ? r.json() : []),
+          fetch("/api/branding/campaigns").then(r => r.ok ? r.json() : [])
+        ]);
+        if (isMounted) {
+          if (Array.isArray(resContracts)) setContracts(resContracts);
+          if (Array.isArray(resCampaigns)) setCampaigns(resCampaigns);
+        }
+      } catch (err) {
+        console.error("Failed to fetch branding data from DB:", err);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    }
+    fetchData();
+    return () => { isMounted = false; };
+  }, []);
 
   const exposureSummary = useMemo(() => {
     const totalContracted = contracts.reduce(

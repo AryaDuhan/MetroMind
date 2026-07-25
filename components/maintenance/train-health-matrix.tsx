@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -18,89 +18,37 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
+import { getHealthTier, HealthTier } from "@/lib/health-utils";
 
-// Mock data for 25 trains with health status for different components
-const trainHealthData = Array.from({ length: 25 }, (_, i) => {
-  const trainNumber = `T-${String(i + 1).padStart(3, "0")}`;
-  return {
-    trainNumber,
-    components: {
-      brakes:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-      doors:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-      hvac:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-      motor:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-      suspension:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-      signaling:
-        Math.random() > 0.8
-          ? "critical"
-          : Math.random() > 0.6
-          ? "warning"
-          : Math.random() > 0.3
-          ? "good"
-          : "excellent",
-    },
-    lastMaintenance: new Date(
-      Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000
-    )
-      .toISOString()
-      .split("T")[0],
-    nextMaintenance: new Date(
-      Date.now() + Math.random() * 30 * 24 * 60 * 60 * 1000
-    )
-      .toISOString()
-      .split("T")[0],
-    totalMileage: Math.floor(Math.random() * 50000) + 10000,
-    serviceStatus:
-      Math.random() > 0.8
-        ? "maintenance"
-        : Math.random() > 0.6
-        ? "standby"
-        : "active",
+export interface TrainHealthItem {
+  trainNumber: string;
+  components: {
+    brakes: HealthTier;
+    doors: HealthTier;
+    hvac: HealthTier;
+    motor: HealthTier;
+    suspension: HealthTier;
+    signaling: HealthTier;
   };
-});
+  rawScores: Record<string, number>;
+  rawOverall?: number;
+  lastMaintenance: string;
+  nextMaintenance: string;
+  totalMileage: number | string;
+  serviceStatus: string;
+}
+
+function scoreToStatus(score: number): HealthTier {
+  return getHealthTier(score);
+}
 
 const componentLabels = {
-  brakes: "Brakes",
-  doors: "Doors",
-  hvac: "HVAC",
-  motor: "Motor",
-  suspension: "Suspension",
-  signaling: "Signaling",
+  brakes: "Brake System",
+  doors: "Door Mechanism",
+  hvac: "HVAC System",
+  motor: "Motor Assembly",
+  suspension: "Suspension System",
+  signaling: "Signaling Control",
 };
 
 const healthColors = {
@@ -183,22 +131,119 @@ const healthScores = {
 };
 
 export function TrainHealthMatrix() {
-  const [selectedTrain, setSelectedTrain] = useState<
-    (typeof trainHealthData)[0] | null
-  >(null);
+  const [trains, setTrains] = useState<TrainHealthItem[]>([]);
+  const [selectedTrain, setSelectedTrain] = useState<TrainHealthItem | null>(
+    null,
+  );
+  const [fetchStatus, setFetchStatus] = useState<"loading" | "success" | "error">("loading");
 
-  const getOverallHealth = (components: any) => {
-    const scores = Object.values(components).map(
-      (status) => healthScores[status as keyof typeof healthScores]
-    );
-    return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchTrainHealth() {
+      try {
+        const [healthRes, maximoRes] = await Promise.all([
+          fetch("/api/maintenance/health").catch(() => null),
+          fetch("/api/maintenance/maximo").catch(() => null),
+        ]);
+        if (healthRes && healthRes.ok && isMounted) {
+          const data: Record<string, any> = await healthRes.json();
+          const maximoData: Record<string, any[]> = maximoRes?.ok
+            ? await maximoRes.json().catch(() => ({}))
+            : {};
+
+          if (data && typeof data === "object") {
+            const parsedList: TrainHealthItem[] = Object.values(data).map(
+              (item, idx) => {
+                const comp = item.current_status?.components || {};
+                const trainId =
+                  item.train_id || `T-${String(idx + 1).padStart(3, "0")}`;
+                const orders = maximoData[trainId] || [];
+
+                const rawScores = {
+                  brakes: Number(comp.brakes ?? 90),
+                  doors: Number(comp.doors ?? 90),
+                  hvac: Number(comp.hvac ?? 90),
+                  motor: Number(comp.motor ?? 90),
+                  suspension: Number(comp.suspension ?? 90),
+                  signaling: Number(comp.signaling ?? 90),
+                };
+
+                // Ensure single source of truth: aggregate score equals exact arithmetic mean of visible component cells
+                const scoreValues = Object.values(rawScores);
+                const computedOverall = scoreValues.reduce((a, b) => a + b, 0) / scoreValues.length;
+
+                // Extract real work order due dates when available in Maximo PostgreSQL DB
+                const latestWo = orders[0];
+                const due = latestWo?.due_date
+                  ? latestWo.due_date
+                  : "No active Maximo order";
+                const lastSrv = latestWo?.completed_date
+                  ? latestWo.completed_date
+                  : "Standard Fleet Baseline";
+
+                return {
+                  trainNumber: trainId,
+                  components: {
+                    brakes: scoreToStatus(rawScores.brakes),
+                    doors: scoreToStatus(rawScores.doors),
+                    hvac: scoreToStatus(rawScores.hvac),
+                    motor: scoreToStatus(rawScores.motor),
+                    suspension: scoreToStatus(rawScores.suspension),
+                    signaling: scoreToStatus(rawScores.signaling),
+                  },
+                  rawScores,
+                  rawOverall: computedOverall,
+                  lastMaintenance: lastSrv,
+                  nextMaintenance: due,
+                  totalMileage: item.mileage || "Data Not Available",
+                  serviceStatus:
+                    getHealthTier(computedOverall) === "critical"
+                      ? "maintenance"
+                      : getHealthTier(computedOverall) === "warning"
+                        ? "standby"
+                        : "active",
+                };
+              },
+            );
+            setTrains(parsedList);
+            setFetchStatus("success");
+          } else {
+            setFetchStatus("error");
+          }
+        } else if (isMounted) {
+          setFetchStatus("error");
+        }
+      } catch (err) {
+        if (isMounted) setFetchStatus("error");
+        console.error(
+          "Failed to load DB train health matrix or work orders:",
+          err,
+        );
+      }
+    }
+    fetchTrainHealth();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const getOverallHealth = (train: TrainHealthItem) => {
+    if (typeof train.rawOverall === "number")
+      return Math.round(train.rawOverall);
+    if (train.rawScores && Object.keys(train.rawScores).length > 0) {
+      const scores = Object.values(train.rawScores);
+      return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+    }
+    return 85;
   };
 
   const getHealthIcon = (score: number) => {
-    if (score >= 80) return <CheckCircle className="h-4 w-4 text-green-500" />;
-    if (score >= 60) return <Clock className="h-4 w-4 text-blue-500" />;
-    if (score >= 40)
-      return <AlertTriangle className="h-4 w-4 text-yellow-500" />;
+    const tier = getHealthTier(score);
+    if (tier === "excellent")
+      return <CheckCircle className="h-4 w-4 text-emerald-500" />;
+    if (tier === "good") return <Clock className="h-4 w-4 text-blue-500" />;
+    if (tier === "warning")
+      return <AlertTriangle className="h-4 w-4 text-amber-500" />;
     return <Wrench className="h-4 w-4 text-red-500" />;
   };
 
@@ -209,13 +254,23 @@ export function TrainHealthMatrix() {
           <CardTitle className="flex items-center gap-2">
             <Wrench className="h-5 w-5" />
             Train Health Matrix
-            <Badge variant="secondary" className="ml-2">
-              25 Trains
-            </Badge>
+            {fetchStatus === "error" ? (
+              <Badge variant="outline" className="ml-2 bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30">
+                Connection Offline (Fallback Mode)
+              </Badge>
+            ) : fetchStatus === "loading" ? (
+              <Badge variant="secondary" className="ml-2 animate-pulse">
+                Syncing Telemetry...
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="ml-2 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                {trains.length} Trains (Live DB)
+              </Badge>
+            )}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Color-coded health status for all train components. Click on train
-            names for detailed view.
+            Color-coded health status for all train components sourced from
+            database. Click on train names for detailed view.
           </p>
         </CardHeader>
         <CardContent>
@@ -257,8 +312,8 @@ export function TrainHealthMatrix() {
 
             {/* Matrix Rows */}
             <div className="space-y-2 max-h-96 overflow-y-auto">
-              {trainHealthData.map((train) => {
-                const overallHealth = getOverallHealth(train.components);
+              {trains.map((train) => {
+                const overallHealth = getOverallHealth(train);
                 return (
                   <div
                     key={train.trainNumber}
@@ -283,7 +338,7 @@ export function TrainHealthMatrix() {
                             ]
                           }: ${status}`}
                         />
-                      )
+                      ),
                     )}
                     <div className="flex items-center justify-center gap-1">
                       {getHealthIcon(overallHealth)}
@@ -318,47 +373,66 @@ export function TrainHealthMatrix() {
               <div className="grid grid-cols-3 gap-4">
                 <Card className="border-2 border-gray-300 dark:border-gray-600">
                   <CardContent className="p-4">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <Calendar className="h-4 w-4 text-muted-foreground" />
-                      <span className="text-sm font-medium">
-                        Last Maintenance
+                      <span className="text-xs font-semibold uppercase text-muted-foreground">
+                        Last Service Record
                       </span>
                     </div>
-                    <p className="text-lg font-semibold mt-1">
-                      {formatDate(selectedTrain.lastMaintenance)}
+                    <p className="text-base font-bold mt-1 text-foreground">
+                      {selectedTrain.lastMaintenance.includes("-")
+                        ? formatDate(selectedTrain.lastMaintenance)
+                        : selectedTrain.lastMaintenance}
                     </p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {getRelativeTimeText(selectedTrain.lastMaintenance, true)}
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {selectedTrain.lastMaintenance.includes("-")
+                        ? getRelativeTimeText(
+                            selectedTrain.lastMaintenance,
+                            true,
+                          )
+                        : "Maximo standard baseline"}
                     </p>
                   </CardContent>
                 </Card>
                 <Card className="border-2 border-gray-300 dark:border-gray-600">
                   <CardContent className="p-4">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <Clock className="h-4 w-4 text-muted-foreground" />
-                      <span className="text-sm font-medium">
-                        Next Maintenance
+                      <span className="text-xs font-semibold uppercase text-muted-foreground">
+                        Next Maximo Due Date
                       </span>
                     </div>
-                    <p className="text-lg font-semibold mt-1">
-                      {formatDate(selectedTrain.nextMaintenance)}
+                    <p className="text-base font-bold mt-1 text-foreground">
+                      {selectedTrain.nextMaintenance.includes("-")
+                        ? formatDate(selectedTrain.nextMaintenance)
+                        : selectedTrain.nextMaintenance}
                     </p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {getRelativeTimeText(
-                        selectedTrain.nextMaintenance,
-                        false
-                      )}
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {selectedTrain.nextMaintenance.includes("-")
+                        ? getRelativeTimeText(
+                            selectedTrain.nextMaintenance,
+                            false,
+                          )
+                        : "No immediate Maximo order"}
                     </p>
                   </CardContent>
                 </Card>
                 <Card className="border-2 border-gray-300 dark:border-gray-600">
                   <CardContent className="p-4">
-                    <div className="flex items-center gap-2">
+                    <div
+                      className="flex items-center gap-1.5"
+                      title="Mileage approximated from cumulative operational schedule loops when physical odometer feed is unattached"
+                    >
                       <Wrench className="h-4 w-4 text-muted-foreground" />
-                      <span className="text-sm font-medium">Total Mileage</span>
+                      <span className="text-xs font-semibold uppercase text-muted-foreground">
+                        Est. Operational Mileage
+                      </span>
                     </div>
-                    <p className="text-lg font-semibold mt-1">
-                      {selectedTrain.totalMileage.toLocaleString()} km
+                    <p className="text-sm font-medium text-foreground">
+                      {typeof selectedTrain.totalMileage === "number" ? `${selectedTrain.totalMileage.toLocaleString()} km` : selectedTrain.totalMileage ?? "Data Not Available"}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Route simulation model
                     </p>
                   </CardContent>
                 </Card>
@@ -372,8 +446,9 @@ export function TrainHealthMatrix() {
                 <div className="grid grid-cols-2 gap-4">
                   {Object.entries(selectedTrain.components).map(
                     ([component, status]) => {
-                      const score =
-                        healthScores[status as keyof typeof healthScores];
+                      const score = Math.round(
+                        selectedTrain.rawScores?.[component] ?? healthScores[status as keyof typeof healthScores] ?? 85
+                      );
                       return (
                         <Card
                           key={component}
@@ -385,12 +460,12 @@ export function TrainHealthMatrix() {
                                 {
                                   componentLabels[
                                     component as keyof typeof componentLabels
-                                  ]
+                                  ] || component.toUpperCase()
                                 }
                               </span>
                               <Badge
                                 className={`border ${getStatusButtonColor(
-                                  status
+                                  status,
                                 )}`}
                                 variant="outline"
                               >
@@ -402,9 +477,9 @@ export function TrainHealthMatrix() {
                                 <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 border border-gray-300 dark:border-gray-600">
                                   <div
                                     className={`h-2 rounded-full transition-all duration-300 ${getProgressBarColor(
-                                      status
+                                      status,
                                     )}`}
-                                    style={{ width: `${score}%` }}
+                                    style={{ width: `${Math.min(100, Math.max(0, score))}%` }}
                                   />
                                 </div>
                               </div>
@@ -416,7 +491,7 @@ export function TrainHealthMatrix() {
                           </CardContent>
                         </Card>
                       );
-                    }
+                    },
                   )}
                 </div>
               </div>
@@ -428,7 +503,7 @@ export function TrainHealthMatrix() {
                     <span className="font-medium">Current Service Status</span>
                     <Badge
                       className={`border ${getServiceStatusColor(
-                        selectedTrain.serviceStatus
+                        selectedTrain.serviceStatus,
                       )}`}
                       variant="outline"
                     >

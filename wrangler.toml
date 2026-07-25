@@ -1,0 +1,8 @@
+name = "metromind-ai"
+compatibility_date = "2026-03-01"
+
+# Cloudflare R2 Bucket Binding
+# Replace "metromind-data" with your actual R2 bucket name
+[[r2_buckets]]
+binding = "METROMIND_DATASET_BUCKET"
+bucket_name = "metromindbucket"
